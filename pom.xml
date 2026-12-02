@@ -153,6 +153,9 @@
                 <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-spi</artifactId></exclusion>
                 <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-tomcat8-adapter</artifactId></exclusion>
                 <exclusion><groupId>org.endeavourhealth.common</groupId><artifactId>api</artifactId></exclusion>
+                <!-- the JDK 8 library IMClient and models: replaced by vhp-im-client / vhp-im-models below -->
+                <exclusion><groupId>org.endeavourhealth.im</groupId><artifactId>client</artifactId></exclusion>
+                <exclusion><groupId>org.endeavourhealth.im</groupId><artifactId>models</artifactId></exclusion>
                 <!-- JAXB RI 2.3.0 (via transforms) fails on Java 11+; replaced by jaxb-impl 2.3.9 below -->
                 <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-impl</artifactId></exclusion>
                 <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-core</artifactId></exclusion>
@@ -194,17 +197,17 @@
             IMClient and the IM wire models from vhp-information-model (Voror-Health/InformationModel), not the
             JDK 8 library 1.25-SNAPSHOT that transforms brings: same classes and public API, but java.net.http with
             timeouts instead of a javax JAX-RS client per call, and the token from QueueReaderServices (this app's
-            Casdoor service user) instead of KeycloakClient. Declared here so they win over the transitive 1.25
-            (same groupId:artifactId, so the 1.25 jars are not on the classpath at all). See README.
+            Casdoor service user) instead of KeycloakClient. Their artifactIds differ from the library's (vhp-im-*),
+            so the 1.25 jars are excluded from eds-messaging-core above. See README.
         -->
         <dependency>
             <groupId>org.endeavourhealth.im</groupId>
-            <artifactId>client</artifactId>
+            <artifactId>vhp-im-client</artifactId>
             <version>${vhp-im.version}</version>
         </dependency>
         <dependency>
             <groupId>org.endeavourhealth.im</groupId>
-            <artifactId>models</artifactId>
+            <artifactId>vhp-im-models</artifactId>
             <version>${vhp-im.version}</version>
         </dependency>
 

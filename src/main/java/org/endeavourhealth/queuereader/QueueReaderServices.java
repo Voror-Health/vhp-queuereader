@@ -87,7 +87,7 @@ public final class QueueReaderServices {
         checkOverride(ExchangeHelper.class, "payload files that an SFTP Reader configuration stored under its own shared_storage_path (absolute paths) would be looked for under this queue reader's shared_storage_path instead");
         // not an override: vhp-information-model's port, which replaces the JDK 8 library 1.25 (same class name)
         checkMarker(IMClient.class, "VHP_PORT", "the transforms would call the IM with the JDK 8 library IMClient (javax JAX-RS, Keycloak, no timeouts)",
-                "The queue reader must depend on vhp-information-model's org.endeavourhealth.im:client (see pom.xml).");
+                "The queue reader must depend on vhp-information-model's org.endeavourhealth.im:vhp-im-client (see pom.xml).");
     }
 
     static void checkOverride(Class<?> cls, String consequence) {
