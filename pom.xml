@@ -1,0 +1,377 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        Port of the Endeavour Queue Reader (EDS/src/eds-queuereader) to Java 21 / MySQL 8.4 / Casdoor.
+
+        It is still a stand-alone program, not a webapp:
+            java -jar eds-queuereader-1.0-SNAPSHOT-jar-with-dependencies.jar <config_id>
+        so there is no Tomcat, no servlet API and no Casdoor valve. What changed (see README.md):
+          - DPA checks in the pipeline (OpenEnvelope, DetermineRelevantProtocolIds) go to vhp-datasteward,
+            through an override of core's OrganisationCache (same one as vhp-messaging-api).
+          - The tokens the transforms get from KeycloakClient (UPRN API, DDS-UI re-queue call) are Casdoor
+            service tokens, through an override of common security's KeycloakClient.
+          - Java 21: JAXB, javassist, and a Jersey 2 client that runs on Java 21 (see below).
+        Everything else is the original code, packages unchanged.
+    -->
+    <groupId>org.endeavourhealth</groupId>
+    <artifactId>vhp-queuereader</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!--
+            JAX-RS client for the library code that uses it (PostToRest, Snomed, EmisCsvHelper, UPRN, QueueHelper).
+            That code is javax.ws.rs, and this is not a Tomcat 11 webapp, so the javax client is kept: Jersey 2.48
+            is the current 2.x release (javax.ws.rs namespace, runs on Java 21). It replaces the Endeavour BOM's
+            Jersey 2.25.1 and its hk2 2.5 betas. No Jersey 3 is used, so the two lines can't mix.
+        -->
+        <jersey2.version>2.48</jersey2.version>
+        <jackson2.version>2.18.1</jackson2.version>
+        <metrics4.version>4.2.28</metrics4.version>
+        <junit5.version>5.11.4</junit5.version>
+        <!-- vhp-information-model's models + client (published by Voror-Health/InformationModel's workflow) -->
+        <vhp-im.version>1.0-SNAPSHOT</vhp-im.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.glassfish.jersey</groupId>
+                <artifactId>jersey-bom</artifactId>
+                <version>${jersey2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.core</groupId>
+                <artifactId>jersey-client</artifactId>
+                <version>${jersey2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.core</groupId>
+                <artifactId>jersey-common</artifactId>
+                <version>${jersey2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.glassfish.jersey.inject</groupId>
+                <artifactId>jersey-hk2</artifactId>
+                <version>${jersey2.version}</version>
+            </dependency>
+            <!-- same Jackson as the other VHP apps that run this pipeline code; the Endeavour BOM pins 2.9.8 -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-core</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-jvm</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-graphite</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-healthchecks</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-json</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-annotation</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.dropwizard.metrics</groupId>
+                <artifactId>metrics-servlets</artifactId>
+                <version>${metrics4.version}</version>
+            </dependency>
+            <!-- Hibernate 5.2 (common core) proxies need a javassist that can define classes on Java 17+ -->
+            <dependency>
+                <groupId>org.javassist</groupId>
+                <artifactId>javassist</artifactId>
+                <version>3.30.2-GA</version>
+            </dependency>
+            <!--
+                Endeavour library versions (source: ../endeavour/discovery-versions). Imported LAST so the
+                Jersey/Jackson BOMs and explicit entries above take precedence over its old pins.
+            -->
+            <dependency>
+                <groupId>org.endeavourhealth</groupId>
+                <artifactId>discovery-versions</artifactId>
+                <version>1.0-SNAPSHOT</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+
+        <!-- ================================================================== -->
+        <!-- Endeavour libraries (unchanged, org.endeavourhealth.*)              -->
+        <!-- ================================================================== -->
+
+        <!-- as in the original pom: the pipeline, transforms, subscriber code all come through this -->
+        <dependency>
+            <groupId>org.endeavourhealth</groupId>
+            <artifactId>eds-messaging-core</artifactId>
+            <version>1.0-SNAPSHOT</version>
+            <exclusions>
+                <!-- Jersey 2.25.1 / hk2 2.5 betas: replaced by Jersey 2.48 below -->
+                <exclusion><groupId>org.glassfish.jersey.core</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.containers</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.media</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.bundles.repackaged</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2.external</groupId><artifactId>*</artifactId></exclusion>
+                <!-- the javax.ws.rs API comes from jakarta.ws.rs-api 2.1.6 (Jersey 2.48), same packages -->
+                <exclusion><groupId>javax.ws.rs</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>javax.servlet</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-core</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-spi</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-tomcat8-adapter</artifactId></exclusion>
+                <exclusion><groupId>org.endeavourhealth.common</groupId><artifactId>api</artifactId></exclusion>
+                <!-- JAXB RI 2.3.0 (via transforms) fails on Java 11+; replaced by jaxb-impl 2.3.9 below -->
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-impl</artifactId></exclusion>
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-core</artifactId></exclusion>
+                <!-- every database is MySQL now -->
+                <exclusion><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.endeavourhealth.common</groupId>
+            <artifactId>core</artifactId>
+            <exclusions>
+                <exclusion><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></exclusion>
+                <exclusion><groupId>javax.servlet</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>javax.ws.rs</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-core</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-adapter-spi</artifactId></exclusion>
+                <exclusion><groupId>org.keycloak</groupId><artifactId>keycloak-tomcat8-adapter</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.core</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.containers</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.media</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.jersey.bundles.repackaged</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.glassfish.hk2.external</groupId><artifactId>*</artifactId></exclusion>
+                <exclusion><groupId>org.endeavourhealth.common</groupId><artifactId>api</artifactId></exclusion>
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-impl</artifactId></exclusion>
+                <exclusion><groupId>com.sun.xml.bind</groupId><artifactId>jaxb-core</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.endeavourhealth.configmanager</groupId>
+            <artifactId>configmanager</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.endeavourhealth.common</groupId>
+            <artifactId>utility</artifactId>
+        </dependency>
+
+        <!--
+            IMClient and the IM wire models from vhp-information-model (Voror-Health/InformationModel), not the
+            JDK 8 library 1.25-SNAPSHOT that transforms brings: same classes and public API, but java.net.http with
+            timeouts instead of a javax JAX-RS client per call, and the token from QueueReaderServices (this app's
+            Casdoor service user) instead of KeycloakClient. Declared here so they win over the transitive 1.25
+            (same groupId:artifactId, so the 1.25 jars are not on the classpath at all). See README.
+        -->
+        <dependency>
+            <groupId>org.endeavourhealth.im</groupId>
+            <artifactId>client</artifactId>
+            <version>${vhp-im.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.endeavourhealth.im</groupId>
+            <artifactId>models</artifactId>
+            <version>${vhp-im.version}</version>
+        </dependency>
+
+        <!-- as in the original pom. Core's ConnectionManager still supports SQL Server subscriber databases. -->
+        <dependency>
+            <groupId>com.microsoft.sqlserver</groupId>
+            <artifactId>mssql-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>mysql</groupId>
+            <artifactId>mysql-connector-java</artifactId>
+        </dependency>
+        <!--
+            Not to connect to anything (every database is MySQL): core's ConnectionManager.isPostgreSQL() does
+            `instanceof org.postgresql.jdbc.PgConnection`, so without this class on the classpath SubscriberFiler,
+            EnterpriseFiler and others fail with NoClassDefFoundError. Current driver, not the BOM's 9.4 (2016).
+        -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.4</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!--
+            As in the original pom. common security's KeycloakClient is replaced by this app's own copy (Casdoor
+            token, see README), but its AccessTokenResponse return type and core's UserCache still link to these.
+        -->
+        <dependency>
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.keycloak</groupId>
+            <artifactId>keycloak-common</artifactId>
+        </dependency>
+
+        <!-- JAX-RS client (javax.ws.rs) for the library code that uses it; see the property above -->
+        <dependency>
+            <groupId>org.glassfish.jersey.core</groupId>
+            <artifactId>jersey-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.glassfish.jersey.inject</groupId>
+            <artifactId>jersey-hk2</artifactId>
+        </dependency>
+
+        <!--
+            JAXB was removed from the JDK in 11; the pipeline config (ConfigDeserialiser, QueueReaderConfiguration)
+            and library item serialisers still use javax.xml.bind. jaxb-impl 2.3.0 (from transforms) calls
+            Unsafe.defineClass and fails on Java 11+, so 2.3.9 is used (as in vhp-messaging-api).
+        -->
+        <dependency>
+            <groupId>javax.xml.bind</groupId>
+            <artifactId>jaxb-api</artifactId>
+            <version>2.3.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.sun.xml.bind</groupId>
+            <artifactId>jaxb-impl</artifactId>
+            <version>2.3.9</version>
+            <exclusions>
+                <exclusion><groupId>jakarta.xml.bind</groupId><artifactId>jakarta.xml.bind-api</artifactId></exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit5.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>${java.version}</release>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <environmentVariables>
+                        <!-- keep tests away from any real config DB on the build machine
+                             (ConfigManager defaults to PostgreSQL; ours is MySQL) -->
+                        <CONFIG_JDBC_CLASS>com.mysql.cj.jdbc.Driver</CONFIG_JDBC_CLASS>
+                        <CONFIG_JDBC_URL>jdbc:mysql://127.0.0.1:1/no-config-db-in-tests</CONFIG_JDBC_URL>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+
+            <!--
+                Two identical runnable fat jars, both built from src/assembly/jar-with-dependencies.xml:
+                  target/vhp-queuereader-1.0-SNAPSHOT.jar                       (the module's own artifact name; it
+                                                                                 replaces the thin jar the jar plugin writes
+                                                                                 earlier in the package phase, so it is
+                                                                                 also what mvn install puts in .m2)
+                  target/eds-queuereader-1.0-SNAPSHOT-jar-with-dependencies.jar (the original's file name, so existing
+                                                                                 run scripts keep working)
+                A custom descriptor rather than the built-in jar-with-dependencies, so that this app's override
+                classes are the only copies in the jar (the library copies are left out) and the
+                META-INF/services files of the dependencies are merged.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <version>3.7.1</version>
+                <configuration>
+                    <descriptors>
+                        <descriptor>src/assembly/jar-with-dependencies.xml</descriptor>
+                    </descriptors>
+                    <attach>false</attach>
+                    <archive>
+                        <manifest>
+                            <mainClass>org.endeavourhealth.queuereader.Main</mainClass>
+                        </manifest>
+                        <manifestEntries>
+                            <Multi-Release>true</Multi-Release>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>vhp-fat-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <finalName>${project.artifactId}-${project.version}</finalName>
+                            <appendAssemblyId>false</appendAssemblyId>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>make-assembly</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <finalName>eds-queuereader-${project.version}</finalName>
+                            <appendAssemblyId>true</appendAssemblyId>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>
