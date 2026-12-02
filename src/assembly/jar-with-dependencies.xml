@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    The runnable Queue Reader jar (java -jar eds-queuereader-1.0-SNAPSHOT-jar-with-dependencies.jar <config_id>).
+    Same content as the original's built-in jar-with-dependencies, with two differences:
+
+    1. The library copies of the classes this app overrides are left out, so the overrides in
+       src/main/java are the only copies in the jar (see README.md, "Overridden library classes").
+       QueueReaderServices refuses to start if that is ever not the case.
+    2. META-INF/services files are merged (JDBC drivers, JAXB, Jersey, Jackson modules...) instead of
+       one jar's copy silently replacing the others.
+-->
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <id>jar-with-dependencies</id>
+    <formats>
+        <format>jar</format>
+    </formats>
+    <includeBaseDirectory>false</includeBaseDirectory>
+
+    <containerDescriptorHandlers>
+        <containerDescriptorHandler>
+            <handlerName>metaInf-services</handlerName>
+        </containerDescriptorHandler>
+    </containerDescriptorHandlers>
+
+    <!-- the Queue Reader's own classes (including the overrides) go in first -->
+    <fileSets>
+        <fileSet>
+            <directory>${project.build.outputDirectory}</directory>
+            <outputDirectory>/</outputDirectory>
+        </fileSet>
+    </fileSets>
+
+    <dependencySets>
+        <dependencySet>
+            <outputDirectory>/</outputDirectory>
+            <useProjectArtifact>false</useProjectArtifact>
+            <unpack>true</unpack>
+            <scope>runtime</scope>
+            <unpackOptions>
+                <excludes>
+                    <!-- overridden library classes (core, common security, transforms) -->
+                    <exclude>org/endeavourhealth/core/database/dal/usermanager/caching/OrganisationCache.class</exclude>
+                    <exclude>org/endeavourhealth/core/database/dal/usermanager/caching/OrganisationCache$*.class</exclude>
+                    <exclude>org/endeavourhealth/core/database/dal/usermanager/caching/ProjectCache.class</exclude>
+                    <exclude>org/endeavourhealth/core/database/dal/usermanager/caching/ProjectCache$*.class</exclude>
+                    <exclude>org/endeavourhealth/common/security/keycloak/client/KeycloakClient.class</exclude>
+                    <exclude>org/endeavourhealth/common/security/keycloak/client/KeycloakClient$*.class</exclude>
+                    <exclude>org/endeavourhealth/transform/common/ExchangeHelper.class</exclude>
+                    <exclude>org/endeavourhealth/transform/common/ExchangeHelper$*.class</exclude>
+                    <!-- other jars' signatures and manifests are meaningless once merged -->
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                    <exclude>META-INF/*.EC</exclude>
+                    <exclude>META-INF/MANIFEST.MF</exclude>
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/versions/*/module-info.class</exclude>
+                </excludes>
+            </unpackOptions>
+        </dependencySet>
+    </dependencySets>
+</assembly>

@@ -1,0 +1,115 @@
+# Builds vhp-queuereader ((not created yet)) on JDK 21 (tests included) against the libraries that Voror-Health/vhp-libraries publishes
+# to GitHub Packages. On a v* tag it publishes a GitHub release with the deployable files, the
+# database scripts and SHA256SUMS. That release is what the test-system deploy script downloads.
+#
+# Generated from D:\VHP\ci\app-release.yml.template by ci/generate-workflows.sh. Edit the template, not this copy.
+#
+# Reading another repository's packages: either grant this repository read access on each package's
+# "Manage Actions access" page in vhp-libraries (then GITHUB_TOKEN is enough), or add a repository
+# secret PACKAGES_READ_TOKEN (a fine-grained token with read:packages on the organisation).
+name: Build and release
+
+on:
+  push:
+    branches: [main, master, voror-java21]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create the release
+  packages: read    # read the libraries from GitHub Packages (write: this repository publishes some too)
+
+env:
+  # Maven repositories to read from (space-separated): vhp-libraries, plus any other repository whose packages this
+  # app uses. This repository needs read access to each (see the top of the file).
+  LIBS_REPO_URLS: "https://maven.pkg.github.com/Voror-Health/vhp-libraries https://maven.pkg.github.com/Voror-Health/InformationModel"
+  # Files to publish (globs, relative to the repository root). Each glob must match at least one file.
+  ASSETS: "target/eds-queuereader-*-jar-with-dependencies.jar"
+  # Folders packed into <repo>-db.tar.gz (schema, migrations, seed SQL). Empty for none.
+  DB_DIRS: ""
+  # Maven modules (-pl list) deployed to this repository's GitHub Packages on every push, for other apps to use.
+  # Empty for none.
+  DEPLOY_MODULES: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          overwrite-settings: false
+
+      # Credentials are read from the environment by Maven at run time; nothing secret is written to disk.
+      # Repository ids: github (vhp-libraries, also the deploy target's credentials), github-1, github-2 ...
+      - name: Maven settings (library repositories)
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.m2
+          servers=""; repos=""; i=0
+          for url in $LIBS_REPO_URLS; do
+            id=github; [ "$i" -gt 0 ] && id="github-$i"
+            servers="$servers<server><id>$id</id><username>\${env.GITHUB_ACTOR}</username><password>\${env.PACKAGES_TOKEN}</password></server>"
+            repos="$repos<repository><id>$id</id><url>$url</url><releases><enabled>true</enabled></releases><snapshots><enabled>true</enabled></snapshots></repository>"
+            i=$((i + 1))
+          done
+          cat > ~/.m2/settings.xml <<EOF
+          <settings>
+            <!-- The Endeavour poms redefine the central and snapshots repository ids to
+                 maven.endeavourhealth.net, which no longer exists. Send both to Maven Central. -->
+            <mirrors><mirror><id>maven-central</id><mirrorOf>central,snapshots</mirrorOf>
+              <url>https://repo.maven.apache.org/maven2</url></mirror></mirrors>
+            <servers>$servers</servers>
+            <profiles><profile><id>vhp-libraries</id><repositories>$repos</repositories></profile></profiles>
+            <activeProfiles><activeProfile>vhp-libraries</activeProfile></activeProfiles>
+          </settings>
+          EOF
+
+      - name: Build and test
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN || github.token }}
+        run: mvn -B -U package
+
+      # Only after the build and tests passed, and not for pull requests. -am also deploys the parent pom,
+      # which the modules' poms need. A SNAPSHOT is re-published on every push; a v* tag publishes it too.
+      - name: Publish libraries to GitHub Packages
+        if: env.DEPLOY_MODULES != '' && github.event_name != 'pull_request'
+        env:
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: >-
+          mvn -B -DskipTests deploy -pl "$DEPLOY_MODULES" -am
+          -DaltDeploymentRepository=github::https://maven.pkg.github.com/${{ github.repository }}
+
+      - name: Collect release files
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for g in $ASSETS; do
+            compgen -G "$g" >/dev/null || { echo "::error::no file matches $g"; exit 1; }
+            cp -v $g dist/
+          done
+          if [ -n "$DB_DIRS" ]; then
+            tar -czf "dist/${GITHUB_REPOSITORY#*/}-db.tar.gz" $DB_DIRS
+          fi
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+          fi
