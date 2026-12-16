@@ -49,6 +49,24 @@ protected and package-private API of each is identical to the library class (`ja
 | `org.endeavourhealth.im.client.IMClient` (not an override: the whole `client` and `models` artifacts are excluded and replaced by vhp-information-model's `vhp-im-client` / `vhp-im-models`) | im `client` 1.25-SNAPSHOT | public API identical plus `setTokenProvider` / `setImUrl` / `setTimeout` (`javap` diff, 2026-11-26). Checked at start-up through its private `VHP_PORT` marker |
 | `org.endeavourhealth.common.security.keycloak.client.KeycloakClient` | common `security` 1.81 | `getToken()` returns the Casdoor service token wrapped in Keycloak's `AccessTokenResponse` (only `token` and `tokenType` set). The URL/realm/user/password/client id passed in are ignored. `logoutSession()` does nothing; `getUserAccount()` throws |
 
+### New external subscribers: vhp-subscriber (2026-12-14)
+
+`org.endeavourhealth.core.database.rdbms.datagenerator.RdbmsSubscriberZipFileUUIDsDal` (common `core` 1.787-SNAPSHOT) is overridden too. The
+pipeline stages every external subscriber's data through it.
+
+- A subscriber whose `db_subscriber` row has `"delivery": "vhp-subscriber"` goes to the vhp-subscriber service (`subscriber/`
+  package here; vhp-subscriber's README). Compass v2 only, with a `remote_subscriber_id` no other row uses.
+- **Every other subscriber runs the library code unchanged**, into `data_generator`. Compared on 5,039 batches: identical.
+- If it can't tell which applies, the exchange fails. It never falls back to the other path.
+- Config row `vhp-subscriber`: `{"url": "https://<host>/vhp-subscriber/machine-api", "timeout-seconds": 60, "retry-minutes": 20}`. Only `url` is required,
+  and the row only once such a subscriber exists. The service is called with the Casdoor service user (`vhp_service`).
+- During an outage the call waits and retries for `retry-minutes`, because repeated failures halt the reader. Keep it below
+  RabbitMQ's `consumer_timeout`.
+
+**`QueueHelper` is overridden too (2026-12-15)**, a copy of vhp-dds-ui's: the library looked for the exchanges `EdsInbound`, `EdsProtocol`... so
+`SubscriberFullLoad` and the other commands that queue exchanges failed where they are called `Vhp*` ("Failed to find PostMessageToExchange config
+details for exchange PROTOCOL"). Tested on the copy of the demo box. `QueueHelperOverrideTest` is vhp-dds-ui's.
+
 ## Configuration (config DB, `app_id = queuereader`)
 
 The config DB connection comes from `CONFIG_JDBC_URL`, `CONFIG_JDBC_USERNAME` and `CONFIG_JDBC_PASSWORD`, as before.
@@ -140,12 +158,14 @@ transform errors) such as:
 `Exchange payload file s3://other-bucket/... is stored outside this queue reader's shared_storage_path (s3://main/...), and access was refused or failed (AmazonS3Exception: Access Denied ...). ... To fix: give the queue reader's AWS identity ... s3:GetObject and s3:ListBucket on bucket 'other-bucket' ...; ... Once fixed, re-queue the exchange.`
 Relative paths, and absolute paths under the queue reader's own root, are not checked: they behave as before.
 
-## Tests (67, `mvn package`)
+## Tests (95, `mvn package`)
 
 - `OrganisationCacheOverrideTest`, `ProjectCacheOverrideTest`, `KeycloakClientOverrideTest`, `QueueReaderServicesTest`:
   the overrides are the loaded classes; unchanged library code (`PublisherHelper.hasDpa`, `UPRN.getUPRNToken`) reaches
   DataSteward / the Casdoor token; distribution projects come back from DataSteward as `ProjectEntity`s with their
   config names; a library copy stops start-up; a missing config DB doesn't.
+- `SubscriberStagingOverrideTest`, `DeliveryRoutingTest`, `SubscriberServiceClientTest`: the override is the loaded class and its public
+  methods match the library's; each subscriber goes down its own path; outages are waited out and refusals aren't.
 - `ExchangeHelperOverrideTest`: the override is the loaded class; relative paths resolve exactly as the library
   did; absolute S3 / file-system paths are kept as they are and checked once per directory; paths under the
   queue reader's own root and `parseExchangeBody(body, false)` are not checked; unreadable or refused locations

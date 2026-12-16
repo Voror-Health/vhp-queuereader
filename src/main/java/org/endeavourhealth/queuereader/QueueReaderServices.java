@@ -4,6 +4,8 @@ import org.endeavourhealth.common.config.ConfigManager;
 import org.endeavourhealth.common.security.keycloak.client.KeycloakClient;
 import org.endeavourhealth.core.database.dal.usermanager.caching.OrganisationCache;
 import org.endeavourhealth.core.database.dal.usermanager.caching.ProjectCache;
+import org.endeavourhealth.core.database.rdbms.datagenerator.RdbmsSubscriberZipFileUUIDsDal;
+import org.endeavourhealth.core.queueing.QueueHelper;
 import org.endeavourhealth.im.client.IMClient;
 import org.endeavourhealth.queuereader.casdoor.CasdoorServiceAuth;
 import org.endeavourhealth.queuereader.casdoor.IMClientTokens;
@@ -85,6 +87,8 @@ public final class QueueReaderServices {
         checkOverride(ProjectCache.class, "the protocol step would read subscriber (distribution project) config from the old Data Sharing Manager tables instead of DataSteward");
         checkOverride(KeycloakClient.class, "the transforms would ask Keycloak for tokens instead of Casdoor");
         checkOverride(ExchangeHelper.class, "payload files that an SFTP Reader configuration stored under its own shared_storage_path (absolute paths) would be looked for under this queue reader's shared_storage_path instead");
+        checkOverride(RdbmsSubscriberZipFileUUIDsDal.class, "data for subscribers with \"delivery\": \"vhp-subscriber\" would go to the data_generator tables instead of the vhp-subscriber service");
+        checkOverride(QueueHelper.class, "SubscriberFullLoad and the other routines that queue exchanges would look for the exchanges EdsInbound, EdsProtocol... and fail on systems that call them Vhp*");
         // not an override: vhp-information-model's port, which replaces the JDK 8 library 1.25 (same class name)
         checkMarker(IMClient.class, "VHP_PORT", "the transforms would call the IM with the JDK 8 library IMClient (javax JAX-RS, Keycloak, no timeouts)",
                 "The queue reader must depend on vhp-information-model's org.endeavourhealth.im:vhp-im-client (see pom.xml).");

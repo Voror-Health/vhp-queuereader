@@ -49,6 +49,10 @@
                     <exclude>org/endeavourhealth/common/security/keycloak/client/KeycloakClient$*.class</exclude>
                     <exclude>org/endeavourhealth/transform/common/ExchangeHelper.class</exclude>
                     <exclude>org/endeavourhealth/transform/common/ExchangeHelper$*.class</exclude>
+                    <exclude>org/endeavourhealth/core/database/rdbms/datagenerator/RdbmsSubscriberZipFileUUIDsDal.class</exclude>
+                    <exclude>org/endeavourhealth/core/database/rdbms/datagenerator/RdbmsSubscriberZipFileUUIDsDal$*.class</exclude>
+                    <exclude>org/endeavourhealth/core/queueing/QueueHelper.class</exclude>
+                    <exclude>org/endeavourhealth/core/queueing/QueueHelper$*.class</exclude>
                     <!-- other jars' signatures and manifests are meaningless once merged -->
                     <exclude>META-INF/*.SF</exclude>
                     <exclude>META-INF/*.DSA</exclude>
